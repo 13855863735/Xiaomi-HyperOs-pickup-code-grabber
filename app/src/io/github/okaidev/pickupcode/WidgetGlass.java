@@ -13,6 +13,7 @@ import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
+import android.graphics.SweepGradient;
 import android.os.Bundle;
 import android.util.Log;
 
@@ -37,11 +38,17 @@ import java.util.Map;
  * 而计算量只有原图面积的几分之一，在组件刷新的那条路径上完全跑得动。
  * 折半次数就是设置页里的「模糊度」四档。
  *
- * <p><b>玻璃质感</b>：光靠模糊只是一块毛玻璃，缺的是「折射」。
- * 这里在模糊层上再叠：饱和度（让壁纸颜色透出来更鲜）、
- * 顶部斜向掠射光、左上聚光点、底边内阴影、一圈外描边和顶部亮线、
- * 最后按 20dp 圆角裁掉四角。浓度跟用户选的「透明度」档位联动：
- * 实底几乎不透明，全透只剩高光和描边。
+ * <p><b>玻璃质感（v4.3.1）</b>：光靠模糊只是一块毛玻璃，缺的是「折射」。
+ * 这版按 LiquidTab / AndroidLiquidGlass 的材质做法补上了三件事：
+ * <ol>
+ *   <li><b>边缘折射</b>：用圆角矩形 SDF 把靠近边界的像素朝内弯折
+ *       （24dp 折射带、最大 24dp 位移，按圆弧映射衰减），
+ *       边缘于是像一块厚玻璃把背后的画面「收」进去；</li>
+ *   <li><b>色散</b>：折射带里红/蓝通道各偏一点，斜对角边上出现很淡的彩边；</li>
+ *   <li><b>双光描边</b>：12% 白打底 + 两个方向的灯，沿边缘扫出明暗。</li>
+ * </ol>
+ * 再叠饱和度、掠射光、聚光点、底边内阴影，最后按 20dp 圆角裁掉四角。
+ * 底色浓度跟用户选的「透明度」档位联动：实底几乎不透明，全透只剩质感。
  */
 public final class WidgetGlass {
 
@@ -128,6 +135,14 @@ public final class WidgetGlass {
     /**
      * 渲染一张玻璃图。
      *
+     * <p>渲染顺序（v4.3.1，按 LiquidTab / AndroidLiquidGlass 的材质思路重排）：
+     * <ol>
+     *   <li>模糊 + 提饱和，得到「活」的壁纸；</li>
+     *   <li><b>边缘折射 + 色散</b>：沿圆角矩形的边缘把像素朝内位移，
+     *       越靠近边越强，并让红/蓝通道错开一点（透镜色散）；</li>
+     *   <li>Canvas 叠加：底色、掠射光、聚光点、底边内阴影、双光描边。</li>
+     * </ol>
+     *
      * @param src      背后那块壁纸；为 null 时画合成玻璃渐变
      * @param w,h      输出像素尺寸
      * @param cornerPx 圆角像素（按输出尺寸等比换算后的 20dp）
@@ -138,84 +153,220 @@ public final class WidgetGlass {
         boolean light = PickupWidgetProvider.isLightTheme(ctx);
         int pct = WidgetPrefs.alphaPct(ctx);
         int level = WidgetPrefs.glassBlurIndex(ctx);
+        float r = Math.max(0f, Math.min(Math.min(W, H) / 2f, cornerPx));
+        // 输出图里 1dp 是几像素：圆角固定 20dp，用它的比例反推最省参数
+        float pxPerDp = cornerPx > 0f ? cornerPx / CORNER_DP : 1f;
 
+        // 1) 模糊 + 提饱和
+        Bitmap base;
+        if (src != null && !src.isRecycled()) {
+            Bitmap blurred = blur(src, W, H, HALVINGS[level]);
+            base = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
+            Canvas bc = new Canvas(base);
+            Paint bp = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+            ColorMatrix cm = new ColorMatrix();
+            cm.setSaturation(1.5f);
+            bp.setColorFilter(new ColorMatrixColorFilter(cm));
+            bc.drawBitmap(blurred, 0, 0, bp);
+            if (blurred != src) blurred.recycle();
+        } else {
+            base = synthetic(W, H, light);
+        }
+
+        // 2) 边缘折射 + 色散：这一步是「液态玻璃」和普通毛玻璃的分界线
+        Bitmap lensed = refract(base, W, H, r, 24f * pxPerDp, -24f * pxPerDp, 0.42f);
+        base.recycle();
+
+        // 3) 材质叠加
         Bitmap out = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(out);
-        float r = Math.max(0f, Math.min(Math.min(W, H) / 2f, cornerPx));
-
-        // 四角之外必须透明：组件是圆角卡片，直接铺一张方图会把桌面的圆角盖掉
         RectF full = new RectF(0, 0, W, H);
         Path clip = new Path();
         clip.addRoundRect(full, r, r, Path.Direction.CW);
         c.save();
         c.clipPath(clip);
+        c.drawBitmap(lensed, 0, 0, null);
+        lensed.recycle();
 
-        // 1) 底层：模糊后的壁纸（或合成渐变）
-        if (src != null && !src.isRecycled()) {
-            Bitmap blurred = blur(src, W, H, HALVINGS[level]);
-            Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
-            // 提高饱和度：壁纸透过玻璃后颜色要更「活」，这是液态玻璃的一半观感
-            ColorMatrix cm = new ColorMatrix();
-            cm.setSaturation(1.55f);
-            p.setColorFilter(new ColorMatrixColorFilter(cm));
-            c.drawBitmap(blurred, 0, 0, p);
-            blurred.recycle();
-        } else {
-            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-            p.setShader(new LinearGradient(0, 0, W, H,
-                    light ? new int[]{0xEAF5F8FC, 0xD8E2EBF5, 0xC8D3DEEC}
-                            : new int[]{0xE82A3038, 0xD81D242E, 0xC8141922},
-                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
-            c.drawRect(full, p);
-        }
-
-        // 2) 玻璃底色：浓度跟着「透明度」档位走（实底 92 → 几乎不透，全透 0 → 只剩质感）
+        // 玻璃底色：浓度跟着「透明度」档位走（实底 92 → 几乎不透，全透 0 → 只剩质感）
         float t = Math.max(0f, Math.min(1f, pct / 92f));
-        int tone = light ? 0xFFFFFF : 0x101419;
-        int baseAlpha = Math.round((light ? 0x66 : 0x78) * t);
-        Paint base = new Paint(Paint.ANTI_ALIAS_FLAG);
-        base.setColor((baseAlpha << 24) | (tone & 0xFFFFFF));
-        c.drawRect(full, base);
+        int tone = light ? 0xFFFFFF : 0x0E1218;
+        Paint baseFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        baseFill.setColor((Math.round(0x66 * t) << 24) | (tone & 0xFFFFFF));
+        c.drawRect(full, baseFill);
 
-        // 3) 顶部斜向掠射光：苹果那块玻璃最显眼的一道高光
+        // 顶部斜向掠射光
         Paint gloss = new Paint(Paint.ANTI_ALIAS_FLAG);
         gloss.setShader(new LinearGradient(0, 0, W * 0.55f, H * 0.9f,
-                new int[]{0x4DFFFFFF, 0x1FFFFFFF, 0x00FFFFFF},
+                new int[]{0x44FFFFFF, 0x1AFFFFFF, 0x00FFFFFF},
                 new float[]{0f, 0.38f, 0.72f}, Shader.TileMode.CLAMP));
         c.drawRect(full, gloss);
 
-        // 4) 左上聚光点：折射的「亮点」
+        // 左上聚光点
         Paint spot = new Paint(Paint.ANTI_ALIAS_FLAG);
         spot.setShader(new RadialGradient(W * 0.26f, H * 0.10f,
-                Math.max(W, H) * 0.62f, 0x33FFFFFF, 0x00FFFFFF,
+                Math.max(W, H) * 0.62f, 0x2EFFFFFF, 0x00FFFFFF,
                 Shader.TileMode.CLAMP));
         c.drawRect(full, spot);
 
-        // 5) 底边内阴影：让玻璃看起来有厚度，不是一张贴纸
+        // 底边内阴影：让玻璃看起来有厚度，不是一张贴纸
         Paint under = new Paint(Paint.ANTI_ALIAS_FLAG);
         under.setShader(new LinearGradient(0, H * 0.62f, 0, H,
                 0x00000000, light ? 0x1F000000 : 0x4D000000, Shader.TileMode.CLAMP));
         c.drawRect(full, under);
 
-        // 6) 外描边：一圈上亮下暗的细边，勾出玻璃的边界
+        // 双光描边：底子是一圈 12% 白，再叠两团「灯」（右下、左上），
+        // 用角度渐变做，比原来的上下渐变更像一束光扫过边缘。
         float stroke = Math.max(1f, Math.min(W, H) * 0.006f);
         RectF inset = new RectF(stroke / 2f, stroke / 2f, W - stroke / 2f, H - stroke / 2f);
         Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
         rim.setStyle(Paint.Style.STROKE);
         rim.setStrokeWidth(stroke);
-        rim.setShader(new LinearGradient(0, 0, 0, H,
-                0x99FFFFFF, 0x1FFFFFFF, Shader.TileMode.CLAMP));
+        rim.setShader(new SweepGradient(W / 2f, H / 2f,
+                new int[]{0x00FFFFFF, 0x55FFFFFF, 0x00FFFFFF,
+                        0x00FFFFFF, 0x55FFFFFF, 0x00FFFFFF},
+                new float[]{0f, 0.125f, 0.30f, 0.55f, 0.625f, 0.80f}));
         c.drawRoundRect(inset, r, r, rim);
 
-        // 7) 顶部一条更亮的折射线（左侧更亮，右侧收掉）
+        Paint rimBase = new Paint(Paint.ANTI_ALIAS_FLAG);
+        rimBase.setStyle(Paint.Style.STROKE);
+        rimBase.setStrokeWidth(stroke);
+        rimBase.setColor(0x1FFFFFFF);
+        c.drawRoundRect(inset, r, r, rimBase);
+
+        // 顶部一条更亮的折射线（左侧更亮，右侧收掉）
         Paint topline = new Paint(Paint.ANTI_ALIAS_FLAG);
         topline.setShader(new LinearGradient(0, 0, W, 0,
-                0x00FFFFFF, 0xAAFFFFFF, Shader.TileMode.CLAMP));
+                0x00FFFFFF, 0x99FFFFFF, Shader.TileMode.CLAMP));
         c.drawRect(inset.left + r * 0.5f, inset.top,
                 inset.right - r * 0.5f, inset.top + stroke * 1.8f, topline);
 
         c.restore();
         return out;
+    }
+
+    /** 没有壁纸快照时的兜底：一块斜向的玻璃渐变。 */
+    private static Bitmap synthetic(int w, int h, boolean light) {
+        Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setShader(new LinearGradient(0, 0, w, h,
+                light ? new int[]{0xEAF5F8FC, 0xD8E2EBF5, 0xC8D3DEEC}
+                        : new int[]{0xE82A3038, 0xD81D242E, 0xC8141922},
+                new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, w, h, p);
+        return b;
+    }
+
+    /**
+     * 边缘折射 + 色散（CPU 版）。
+     *
+     * <p>数学来自圆角矩形的有符号距离场（SDF）：越靠近边界，采样点越往内偏，
+     * 偏移量按圆弧映射 {@code 1 - sqrt(1 - x²)} 递减，所以贴边处折射最强、
+     * 到「折射带」内缘正好归零——这正是液态玻璃那道「边缘被弯折」的观感。
+     *
+     * <p>色散（红蓝分离）只在折射带里做，且强度随象限正负变化，
+     * 和真实透镜一样：斜对角方向的边上才看得到彩边。
+     *
+     * @param band    折射带宽度（px），参考项目取 24dp
+     * @param amount  最大偏移（px），负值 = 朝内采样
+     * @param chromatic 色散强度，0 关闭
+     */
+    private static Bitmap refract(Bitmap src, int w, int h, float radius,
+                                  float band, float amount, float chromatic) {
+        int[] in = new int[w * h];
+        src.getPixels(in, 0, w, 0, 0, w, h);
+        int[] out = new int[w * h];
+        float hw = w / 2f;
+        float hh = h / 2f;
+        float gradRadius = Math.min(radius * 1.5f, Math.min(hw, hh));
+        float safeBand = Math.max(0.001f, band);
+
+        for (int y = 0; y < h; y++) {
+            float cy = y + 0.5f - hh;
+            int row = y * w;
+            for (int x = 0; x < w; x++) {
+                int i = row + x;
+                float cx = x + 0.5f - hw;
+                float sd = sdRound(cx, cy, hw, hh, radius);
+                if (sd > 0f) {
+                    out[i] = 0;                      // 圆角之外：透明
+                    continue;
+                }
+                float cover = sd <= -1f ? 1f : -sd;  // 边缘 1px 抗锯齿
+                float depth = -sd;
+                if (depth >= safeBand) {
+                    int a = in[i] >>> 24;
+                    out[i] = cover >= 1f ? in[i]
+                            : (in[i] & 0x00FFFFFF) | (Math.round(a * cover) << 24);
+                    continue;
+                }
+
+                float x1 = 1f - depth / safeBand;
+                float circle = 1f - (float) Math.sqrt(Math.max(0f, 1f - x1 * x1));
+                float d = circle * amount;
+
+                // gradSdRoundedRect + 归一化（depthEffect = 0，不含径向分量）
+                float qx = Math.abs(cx) - (hw - gradRadius);
+                float qy = Math.abs(cy) - (hh - gradRadius);
+                float gx;
+                float gy;
+                if (qx >= 0f || qy >= 0f) {
+                    gx = Math.signum(cx) * Math.max(qx, 0f);
+                    gy = Math.signum(cy) * Math.max(qy, 0f);
+                } else {
+                    float pick = qx >= qy ? 1f : 0f;
+                    gx = Math.signum(cx) * pick;
+                    gy = Math.signum(cy) * (1f - pick);
+                }
+                float gl = (float) Math.hypot(gx, gy);
+                if (gl < 1e-4f) {
+                    gx = 0f;
+                    gy = 0f;
+                } else {
+                    gx /= gl;
+                    gy /= gl;
+                }
+
+                float sx = x + 0.5f + d * gx;
+                float sy = y + 0.5f + d * gy;
+                float disp = chromatic * ((cx * cy) / (hw * hh));
+                float dx = d * gx * disp;
+                float dy = d * gy * disp;
+
+                int cr = sample(in, w, h, sx + dx, sy + dy);
+                int cg = sample(in, w, h, sx, sy);
+                int cb = sample(in, w, h, sx - dx, sy - dy);
+                int a = Math.round((cg >>> 24) * cover);
+                out[i] = (a << 24)
+                        | (((cr >> 16) & 0xFF) << 16)
+                        | (((cg >> 8) & 0xFF) << 8)
+                        | (cb & 0xFF);
+            }
+        }
+        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        bmp.setPixels(out, 0, w, 0, 0, w, h);
+        return bmp;
+    }
+
+    /** 圆角矩形的有符号距离（负 = 在内部） */
+    private static float sdRound(float cx, float cy, float hw, float hh, float r) {
+        float qx = Math.abs(cx) - (hw - r);
+        float qy = Math.abs(cy) - (hh - r);
+        float outside = (float) Math.hypot(Math.max(qx, 0f), Math.max(qy, 0f)) - r;
+        float inside = Math.min(Math.max(qx, qy), 0f);
+        return outside + inside;
+    }
+
+    /** 最近邻取样（源图已经是模糊图，不需要再插值） */
+    private static int sample(int[] px, int w, int h, float x, float y) {
+        int ix = (int) x;
+        int iy = (int) y;
+        if (ix < 0) ix = 0;
+        else if (ix >= w) ix = w - 1;
+        if (iy < 0) iy = 0;
+        else if (iy >= h) iy = h - 1;
+        return px[iy * w + ix];
     }
 
     /**

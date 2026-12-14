@@ -32,6 +32,10 @@ backup/
 *.apk
 *.aab
 *.apks
+# apksigner 生成的签名旁文件（装包用不到）
+*.idsig
+# 手工 javac 校验时生成的桩代码与 class（临时，不入库）
+build-check/
 
 # ---------- 临时/日志 ----------
 *.log

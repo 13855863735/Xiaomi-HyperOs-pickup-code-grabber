@@ -187,6 +187,8 @@ public class LauncherActivity extends Activity {
     /** 本地记录管理（保留期 / 导出导入 / 清理），与取件记录页共用实现 */
     private final RecordManager recordManager = new RecordManager(this);
     private TextView notiScopeHintView;
+    /** 通知提取页「替换文本」这一行（从配置页返回后就地刷新副标题） */
+    private LinearLayout replaceRowRef;
     private LinearLayout sdwRow;
     private TextView tplValueView, tplPreviewText;
     /** v4.0.3：「写入格式」整张卡——「仅内部记录」（不写系统待办）时它没有意义，需要整张隐藏 */
@@ -1407,6 +1409,15 @@ public class LauncherActivity extends Activity {
         notiCard.addView(notiScopeHintView);
         box.addView(notiCard, UiKit.cardLp(this, 0f));
 
+        // 文本替换入口。通知文本先替换再识别，桌面小组件也会同步显示替换后的内容。
+        box.addView(UiKit.groupLabel(this, P, "文本处理"));
+        LinearLayout replaceCard = UiKit.card(this, P);
+        replaceRowRef = UiKit.row(this, P, R.drawable.ic_chat, "替换文本",
+                replaceSummary(), UiKit.chevron(this, P));
+        replaceRowRef.setOnClickListener(v -> openTextReplace());
+        replaceCard.addView(replaceRowRef);
+        box.addView(replaceCard, UiKit.cardLp(this, 0f));
+
         box.addView(UiKit.groupLabel(this, P, "已支持的 App"));
         LinearLayout appCard = UiKit.card(this, P);
         for (int i = 0; i < AppIcons.PKGS.length; i++) {
@@ -1492,6 +1503,29 @@ public class LauncherActivity extends Activity {
 
         // 4.1：写入与适配已移到首页（原在「应用」页，与设置页重复）
         return sv;
+    }
+
+    /**
+     * 「替换文本」行的副标题：没配置时给一句能看懂用途的话，配置后给状态。
+     */
+    private String replaceSummary() {
+        try {
+            int total = TextReplace.loadAll(this).size();
+            boolean on = TextReplace.isEnabled(this);
+            if (total == 0) return "把通知里的某个词换成你写的文字";
+            return "已配置 " + total + " 条｜" + (on ? "已开启" : "已关闭")
+                    + "｜桌面小组件同步";
+        } catch (Throwable t) {
+            return "把通知里的某个词换成你写的文字";
+        }
+    }
+
+    private void openTextReplace() {
+        try {
+            startActivity(new Intent(this, TextReplaceActivity.class));
+        } catch (Throwable t) {
+            Toast.makeText(this, "打开失败：" + t.getMessage(), Toast.LENGTH_SHORT).show();
+        }
     }
 
     /**
@@ -3897,6 +3931,9 @@ public class LauncherActivity extends Activity {
         }
         UpdateCenter.maybeCheck(this);
         refreshUserRuleCard();
+        if (replaceRowRef != null) {
+            UiKit.setRowSub(replaceRowRef, replaceSummary());
+        }
     }
 
     /** v2.8.0：疑似漏抓错题本（菜单入口 → 现在挂在「规则 → 工具」） */

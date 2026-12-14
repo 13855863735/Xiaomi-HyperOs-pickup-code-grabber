@@ -56,6 +56,19 @@ public class WidgetSettingsActivity extends Activity {
     /** 预览里那张卡片：主题/透明度一变就换背景 drawable */
     private android.widget.FrameLayout previewCard;
 
+    // ==================== 玻璃材质（v4.3） ====================
+
+    private UiKit.Switch glassSwitch;
+    /** 模糊度整块（关掉玻璃材质时一起收起） */
+    private LinearLayout glassBox;
+    private LinearLayout blurSeg;
+    private TextView blurHeadValue;
+    /** 预览背后的壁纸快照：玻璃拿它当模糊源，预览才能看到真实效果 */
+    private android.graphics.Bitmap previewBackdrop;
+    private int previewCardW;
+    private int previewCardH;
+    private float previewCorner;
+
     /** 「配色」行右边那行小字（色点 + 名称/色值），选色时要实时改 */
     private TextView paletteValueText;
     /** 页内展开的色盘（不弹窗，免得盖住下面的实时预览） */
@@ -441,9 +454,29 @@ public class WidgetSettingsActivity extends Activity {
         if (alphaStrip != null) alphaStrip.post(this::fillAlphaStrip);
     }
 
-    /** 预览卡片换背景（深/浅 × 七档透明度，全在 drawable 里） */
+    /**
+     * 预览卡片换背景。
+     *
+     * <p>普通材质：直接换「深/浅 × 七档透明度」的 drawable。
+     * 玻璃材质（v4.3）：拿预览框里那张壁纸快照现渲染一张玻璃图，
+     * 用的是和桌面组件同一套 {@link WidgetGlass}，所以这里看到的
+     * 模糊程度和桌面上是一致的。
+     */
     private void applyPreviewCardBackground() {
         if (previewCard == null) return;
+        if (WidgetPrefs.glass(this) && previewCardW > 0 && previewCardH > 0) {
+            try {
+                // 整张图都是模糊的，没必要按屏幕像素渲染：720 宽已看不出差别
+                int w = Math.max(4, Math.min(720, previewCardW));
+                float k = w / (float) previewCardW;
+                int h = Math.max(4, Math.round(previewCardH * k));
+                android.graphics.Bitmap bmp = WidgetGlass.render(this, previewBackdrop,
+                        w, h, Math.max(2f, previewCorner * k));
+                previewCard.setBackground(
+                        new android.graphics.drawable.BitmapDrawable(getResources(), bmp));
+                return;
+            } catch (Throwable ignored) { }
+        }
         previewCard.setBackgroundResource(PickupWidgetProvider.backgroundRes(this));
     }
 
@@ -749,6 +782,51 @@ public class WidgetSettingsActivity extends Activity {
         }
         card.addView(alphaHead);
         card.addView(buildAlphaStrip());
+
+        // ---- 玻璃材质（v4.3）----
+        // 不做滑杆：模糊度只有四档，每档有名字；下面再叠一条说明，
+        // 讲清楚「模糊的原料是哪来的」，否则用户会以为能实时模糊桌面。
+        card.addView(UiKit.divider(this, P));
+        glassSwitch = new UiKit.Switch(this, P, WidgetPrefs.glass(this));
+        glassSwitch.setOnToggle(on -> {
+            WidgetPrefs.setGlass(this, on);
+            if (glassBox != null) glassBox.setVisibility(on ? View.VISIBLE : View.GONE);
+            applyToWidget();
+            applyPreviewCardBackground();
+        });
+        card.addView(UiKit.row(this, P, R.drawable.ic_blur, "玻璃材质",
+                "糊掉背后壁纸 + 高光折射", glassSwitch));
+
+        glassBox = new LinearLayout(this);
+        glassBox.setOrientation(LinearLayout.VERTICAL);
+        glassBox.setVisibility(WidgetPrefs.glass(this) ? View.VISIBLE : View.GONE);
+
+        LinearLayout blurHead = (LinearLayout) sectionHead("模糊度",
+                WidgetPrefs.GLASS_BLUR_NAMES[WidgetPrefs.glassBlurIndex(this)]);
+        if (blurHead.getChildCount() > 1
+                && blurHead.getChildAt(1) instanceof TextView) {
+            blurHeadValue = (TextView) blurHead.getChildAt(1);
+        }
+        glassBox.addView(blurHead);
+
+        blurSeg = new LinearLayout(this);
+        blurSeg.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        glp.setMargins(0, 0, 0, dp(4));
+        glassBox.addView(blurSeg, glp);
+
+        TextView glassNote = UiKit.text(this,
+                "玻璃的原料是「重新校准」抓下的那块桌面壁纸，换了壁纸要再校准一次；"
+                        + "玻璃的浓淡跟着上面的「透明度」走。",
+                11.5f, P.muteInk);
+        glassNote.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams gnlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gnlp.setMargins(dp(2), dp(2), dp(2), dp(2));
+        glassBox.addView(glassNote, gnlp);
+
+        card.addView(glassBox);
 
         // ---- 字号 ----
         card.addView(UiKit.divider(this, P));
@@ -1155,8 +1233,13 @@ public class WidgetSettingsActivity extends Activity {
         // 圆角跟真实卡片一致（drawable 里是 20dp）
         final float corner = Math.max(4f, dp(20) * k);
         android.widget.FrameLayout card = new android.widget.FrameLayout(this);
-        card.setBackgroundResource(PickupWidgetProvider.backgroundRes(this));
-        previewCard = card;   // 主题/透明度变了就地换背景，不用重建整页
+        // 玻璃材质要拿预览框里那张壁纸当模糊源，尺寸/圆角也按预览卡片算
+        previewBackdrop = bg;
+        previewCardW = cardW;
+        previewCardH = cardH;
+        previewCorner = corner;
+        previewCard = card;   // 主题/透明度/玻璃变了就地换背景，不用重建整页
+        applyPreviewCardBackground();
         card.setClipToOutline(true);
         card.setOutlineProvider(new android.view.ViewOutlineProvider() {
             @Override
@@ -1495,6 +1578,22 @@ public class WidgetSettingsActivity extends Activity {
             addSeg(bgSeg, "深色", "dark".equals(t), () -> pickTheme("dark"));
             addSeg(bgSeg, "浅色", "light".equals(t), () -> pickTheme("light"));
             addSeg(bgSeg, "跟随系统", "system".equals(t), () -> pickTheme("system"));
+        }
+        if (blurSeg != null) {
+            blurSeg.removeAllViews();
+            int curBlur = WidgetPrefs.glassBlurIndex(this);
+            if (blurHeadValue != null) {
+                blurHeadValue.setText(WidgetPrefs.GLASS_BLUR_NAMES[curBlur]);
+            }
+            for (int i = 0; i < WidgetPrefs.GLASS_BLUR_NAMES.length; i++) {
+                final int idx = i;
+                addSeg(blurSeg, WidgetPrefs.GLASS_BLUR_NAMES[i], curBlur == idx, () -> {
+                    WidgetPrefs.setGlassBlurIndex(this, idx);
+                    rebuildSegments();
+                    applyPreviewCardBackground();
+                    applyToWidget();
+                });
+            }
         }
         if (rowsSeg != null) {
             rowsSeg.removeAllViews();

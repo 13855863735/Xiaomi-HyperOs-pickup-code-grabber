@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -282,10 +283,9 @@ public class PickupWidgetProvider extends AppWidgetProvider {
             int[] ids = mgr.getAppWidgetIds(
                     new ComponentName(context, PickupWidgetProvider.class));
             if (ids == null || ids.length == 0) return;
-            RemoteViews rv = buildClosed(context);
             for (int id : ids) {
                 try {
-                    mgr.updateAppWidget(id, rv);
+                    mgr.updateAppWidget(id, buildClosed(context, id));
                 } catch (Throwable t) {
                     Log.w(TAG, "widget closed-state update failed id=" + id + ": " + t);
                 }
@@ -322,7 +322,9 @@ public class PickupWidgetProvider extends AppWidgetProvider {
     }
 
     static int layoutId(Context ctx) {
-        return isLightTheme(ctx) ? R.layout.widget_pickup_v6_light : R.layout.widget_pickup_v6;
+        // v4.3：换成 v7（根 FrameLayout + 玻璃背景层）。换 layout 资源 id
+        // 是让桌面重建已存在组件视图树的唯一手段，见布局文件头的说明。
+        return isLightTheme(ctx) ? R.layout.widget_pickup_v7_light : R.layout.widget_pickup_v7;
     }
 
     /** 背景：深/浅 × 七档透明度 */
@@ -342,6 +344,35 @@ public class PickupWidgetProvider extends AppWidgetProvider {
     /** 文字色：深色主题给白字，浅色主题给深字；alpha 沿用原来的层级 */
     static int fg(Context ctx, int alpha) {
         return isLightTheme(ctx) ? (alpha << 24) | 0x1C1C1E : (alpha << 24) | 0xFFFFFF;
+    }
+
+    /**
+     * 玻璃材质（v4.3）：把「模糊后的壁纸」铺成组件最底下一层。
+     *
+     * <p>RemoteViews 没有实时模糊，所以这张图是提前渲染好的
+     * （见 {@link WidgetGlass}），这里只负责把它塞进 ImageView。
+     * 不开玻璃材质时把这一层 GONE 掉，根节点继续用原来的
+     * 「深/浅 × 七档透明度」drawable，行为与 v4.2 完全一致。
+     */
+    private static void applyGlass(Context ctx, RemoteViews rv, int widgetId) {
+        if (!WidgetPrefs.glass(ctx)) {
+            rv.setViewVisibility(R.id.widget_glass, View.GONE);
+            return;
+        }
+        Bitmap glass = null;
+        try {
+            glass = WidgetGlass.renderForWidget(ctx, widgetId);
+        } catch (Throwable t) {
+            Log.w(TAG, "glass render failed: " + t);
+        }
+        if (glass == null) {
+            rv.setViewVisibility(R.id.widget_glass, View.GONE);
+            return;
+        }
+        rv.setViewVisibility(R.id.widget_glass, View.VISIBLE);
+        rv.setImageViewBitmap(R.id.widget_glass, glass);
+        // 玻璃图自带圆角底色；根节点再叠一层半透明底会把玻璃糊成一片灰
+        rv.setInt(R.id.widget_root_v2, "setBackgroundColor", android.graphics.Color.TRANSPARENT);
     }
 
     // ==================== 彩色主题（v4.2） ====================
@@ -444,10 +475,11 @@ public class PickupWidgetProvider extends AppWidgetProvider {
         return sp;
     }
 
-    private static RemoteViews buildClosed(Context context) {
+    private static RemoteViews buildClosed(Context context, int widgetId) {
         RemoteViews rv = new RemoteViews(context.getPackageName(), layoutId(context));
         // 背景按「主题 × 透明度」切换；layout 里的默认背景只是兜底
         rv.setInt(R.id.widget_root_v2, "setBackgroundResource", backgroundRes(context));
+        applyGlass(context, rv, widgetId);
         rv.setTextColor(R.id.widget_title, rowColor(context, 0, 0xFF));
         rv.setTextColor(R.id.widget_count, rowColor(context, 0, 0xB3));
         rv.setTextViewText(R.id.widget_title, "取件记录已关闭");
@@ -508,7 +540,7 @@ public class PickupWidgetProvider extends AppWidgetProvider {
         // 「停用还没生效」或「个别 ROM 没摘」的极短窗口——此时必须给出准确说明，
         // 显示「暂无待取件」会让人以为功能还在正常工作。
         if (!forceNormal && !NotesBackend.localSelected(context)) {
-            return buildClosed(context);
+            return buildClosed(context, widgetId);
         }
 
         // v4.0.2 第八轮：布局换到 v3（新 layout 资源 id）。
@@ -517,6 +549,8 @@ public class PickupWidgetProvider extends AppWidgetProvider {
         RemoteViews rv = new RemoteViews(context.getPackageName(), layoutId(context));
         // 背景按「主题 × 七档透明度」切换；layout 里的默认背景只是兜底
         rv.setInt(R.id.widget_root_v2, "setBackgroundResource", backgroundRes(context));
+        // v4.3：开了玻璃材质时，用渲染好的模糊壁纸盖住上面这层底色
+        applyGlass(context, rv, widgetId);
         // 标题和件数跟着配色走：彩色主题下用色板第一色，和下面几行是一套
         rv.setTextColor(R.id.widget_title, rowColor(context, 0, 0xFF));
         rv.setTextColor(R.id.widget_count, rowColor(context, 0, 0xB3));

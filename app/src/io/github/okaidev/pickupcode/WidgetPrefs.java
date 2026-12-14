@@ -294,4 +294,38 @@ public final class WidgetPrefs {
     public static void setShowCode(Context ctx, boolean on) {
         prefs(ctx).edit().putBoolean(KEY_SHOW_CODE, on).apply();
     }
+
+    // ==================== 玻璃材质（v4.3） ====================
+
+    private static final String KEY_GLASS = "glass_on";
+    private static final String KEY_GLASS_BLUR = "glass_blur";
+
+    /**
+     * 模糊度四档的名字，和 {@code WidgetGlass.HALVINGS} 一一对应。
+     *
+     * <p>不做连续滑杆：模糊度是「感觉」，不是「数值」——
+     * 用户分不出 4× 和 5× 的区别，但「轻/中/强/极强」一眼就知道自己要哪个。
+     */
+    public static final String[] GLASS_BLUR_NAMES = {"轻", "中", "强", "极强"};
+
+    /** 玻璃材质开关（默认关：老用户的观感不会因为升级突然变化） */
+    public static boolean glass(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_GLASS, false);
+    }
+
+    public static void setGlass(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(KEY_GLASS, on).apply();
+    }
+
+    /** 模糊度档位 0~3（默认 1「中」） */
+    public static int glassBlurIndex(Context ctx) {
+        int v = prefs(ctx).getInt(KEY_GLASS_BLUR, 1);
+        if (v < 0) return 0;
+        return Math.min(v, GLASS_BLUR_NAMES.length - 1);
+    }
+
+    public static void setGlassBlurIndex(Context ctx, int idx) {
+        prefs(ctx).edit().putInt(KEY_GLASS_BLUR,
+                Math.max(0, Math.min(GLASS_BLUR_NAMES.length - 1, idx))).apply();
+    }
 }

@@ -201,6 +201,13 @@
             android:theme="@style/AppTheme.NoActionBar"
             android:label="用户自定义规则" />
 
+        <!-- 通知文本替换（通知提取页进入）：配置「通知里的词 → 换成别的文字」 -->
+        <activity
+            android:name=".TextReplaceActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme.NoActionBar"
+            android:label="替换文本" />
+
         <!-- 一键链路测试（v3.0.0）：主界面按钮进入，验证「识别→写入」全链路 -->
         <activity
             android:name=".ChainTestActivity"

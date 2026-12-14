@@ -30,6 +30,8 @@ public class TodoProvider extends ContentProvider {
 
     private static final int MAX_BODY_CHARS = 4000;
     private static final int MAX_SENDER_CHARS = 128;
+    /** 通知通道的发送方前缀（与 NotiRelay 写入的一致） */
+    private static final String NOTI_SENDER_PREFIX = "通知:";
     private static final long MAX_FUTURE_SKEW_MS = 24L * 60L * 60L * 1000L;
 
     @Override
@@ -104,6 +106,13 @@ public class TodoProvider extends ContentProvider {
             }
             if (sender != null && sender.length() > MAX_SENDER_CHARS) {
                 sender = sender.substring(0, MAX_SENDER_CHARS);
+            }
+            // 通知通道先按用户配置「替换文本」，再走特征词判断 / 识别 / 落库。
+            // 这样本地记录（含完整信息里的原文）、来源与地点、系统待办、桌面小组件
+            // 拿到的都是替换后的文字——替换发生在识别之前，不是只改界面。
+            // 短信通道不受影响：它的 sender 是号码，不以「通知:」开头。
+            if (sender != null && sender.startsWith(NOTI_SENDER_PREFIX)) {
+                body = TextReplace.apply(ctx, body);
             }
             long now = System.currentTimeMillis();
             if (ts <= 0 || ts > now + MAX_FUTURE_SKEW_MS) {

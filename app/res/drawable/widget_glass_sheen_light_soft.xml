@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  玻璃高光层 · 淡（浅色主题，v4.3.3）。
+  与 widget_glass_sheen_light 同一套七层结构，各层透明度压到六成左右。
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="20dp" />
+            <gradient
+                android:angle="270"
+                android:centerColor="#00FFFFFF"
+                android:centerY="0.45"
+                android:endColor="#0E000000"
+                android:startColor="#0AFFFFFF" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="20dp" />
+            <gradient
+                android:centerX="0.16"
+                android:centerY="-0.05"
+                android:endColor="#00FFFFFF"
+                android:gradientRadius="70%"
+                android:startColor="#1FFFFFFF"
+                android:type="radial" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="20dp" />
+            <gradient
+                android:centerX="0.5"
+                android:centerY="0.42"
+                android:endColor="#0E000000"
+                android:gradientRadius="92%"
+                android:startColor="#00000000"
+                android:type="radial" />
+        </shape>
+    </item>
+    <item
+        android:height="1.2dp"
+        android:gravity="top"
+        android:left="18dp"
+        android:right="18dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="0"
+                android:centerColor="#4DFFFFFF"
+                android:endColor="#00FFFFFF"
+                android:startColor="#00FFFFFF" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="20dp" />
+            <gradient
+                android:angle="270"
+                android:centerColor="#00000000"
+                android:endColor="#14000000"
+                android:startColor="#00000000" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="20dp" />
+            <stroke
+                android:width="1dp"
+                android:color="#14000000" />
+        </shape>
+    </item>
+    <item
+        android:bottom="1.5dp"
+        android:left="1.5dp"
+        android:right="1.5dp"
+        android:top="1.5dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="18.5dp" />
+            <stroke
+                android:width="1dp"
+                android:color="#0D000000" />
+        </shape>
+    </item>
+</layer-list>

@@ -298,34 +298,46 @@ public final class WidgetPrefs {
     // ==================== 玻璃材质（v4.3） ====================
 
     private static final String KEY_GLASS = "glass_on";
-    private static final String KEY_GLASS_BLUR = "glass_blur";
+    private static final String KEY_GLASS_STRENGTH = "glass_strength";
+
+    /** 质感强度三档的名字（对应 {@link #glassStrength}） */
+    public static final String[] GLASS_STRENGTH_NAMES = {"淡", "中", "浓"};
 
     /**
-     * 模糊度四档的名字，和 {@code WidgetGlass.HALVINGS} 一一对应。
+     * 玻璃材质开关（默认关：老用户的观感不会因为升级突然变化）。
      *
-     * <p>不做连续滑杆：模糊度是「感觉」，不是「数值」——
-     * 用户分不出 4× 和 5× 的区别，但「轻/中/强/极强」一眼就知道自己要哪个。
+     * <p>v4.3.1 起玻璃不再贴任何壁纸快照，只叠高光/描边，
+     * 壁纸由桌面实时透出；所以原来的「模糊度」四档连同配置一起去掉了。
      */
-    public static final String[] GLASS_BLUR_NAMES = {"轻", "中", "强", "极强"};
-
-    /** 玻璃材质开关（默认关：老用户的观感不会因为升级突然变化） */
     public static boolean glass(Context ctx) {
         return prefs(ctx).getBoolean(KEY_GLASS, false);
     }
 
     public static void setGlass(Context ctx, boolean on) {
-        prefs(ctx).edit().putBoolean(KEY_GLASS, on).apply();
+        prefs(ctx).edit().putBoolean(KEY_GLASS, on)
+                .remove("glass_blur").apply();
     }
 
-    /** 模糊度档位 0~3（默认 1「中」） */
-    public static int glassBlurIndex(Context ctx) {
-        int v = prefs(ctx).getInt(KEY_GLASS_BLUR, 1);
+    /** 质感强度 0=淡、1=中（默认）、2=浓：掠射光/内阴影/描边的整体轻重 */
+    public static int glassStrength(Context ctx) {
+        int v = prefs(ctx).getInt(KEY_GLASS_STRENGTH, 1);
         if (v < 0) return 0;
-        return Math.min(v, GLASS_BLUR_NAMES.length - 1);
+        return Math.min(v, GLASS_STRENGTH_NAMES.length - 1);
     }
 
-    public static void setGlassBlurIndex(Context ctx, int idx) {
-        prefs(ctx).edit().putInt(KEY_GLASS_BLUR,
-                Math.max(0, Math.min(GLASS_BLUR_NAMES.length - 1, idx))).apply();
+    public static void setGlassStrength(Context ctx, int idx) {
+        prefs(ctx).edit().putInt(KEY_GLASS_STRENGTH,
+                Math.max(0, Math.min(GLASS_STRENGTH_NAMES.length - 1, idx))).apply();
+    }
+
+    private static final String KEY_GLASS_TINT = "glass_tint";
+
+    /** 自定义材质色；0 = 跟随主题（深色近黑带蓝、浅色偏冷白） */
+    public static int glassTint(Context ctx) {
+        return prefs(ctx).getInt(KEY_GLASS_TINT, 0);
+    }
+
+    public static void setGlassTint(Context ctx, int color) {
+        prefs(ctx).edit().putInt(KEY_GLASS_TINT, color).apply();
     }
 }

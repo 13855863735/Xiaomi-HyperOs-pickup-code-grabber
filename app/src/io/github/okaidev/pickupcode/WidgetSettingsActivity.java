@@ -59,15 +59,17 @@ public class WidgetSettingsActivity extends Activity {
     // ==================== 玻璃材质（v4.3） ====================
 
     private UiKit.Switch glassSwitch;
-    /** 模糊度整块（关掉玻璃材质时一起收起） */
+    /** 玻璃的说明块（关掉玻璃材质时一起收起） */
     private LinearLayout glassBox;
-    private LinearLayout blurSeg;
-    private TextView blurHeadValue;
-    /** 预览背后的壁纸快照：玻璃拿它当模糊源，预览才能看到真实效果 */
-    private android.graphics.Bitmap previewBackdrop;
-    private int previewCardW;
-    private int previewCardH;
-    private float previewCorner;
+    /** 质感强度三档 */
+    private LinearLayout glassSeg;
+    private TextView strengthHeadValue;
+    /** 材质颜色：色点、当前值文案、展开的色盘 */
+    private View tintDot;
+    private TextView tintValue;
+    private LinearLayout tintPanel;
+    private TextView tintFollowChip;
+    private final java.util.List<View> tintCells = new java.util.ArrayList<>();
 
     /** 「配色」行右边那行小字（色点 + 名称/色值），选色时要实时改 */
     private TextView paletteValueText;
@@ -458,26 +460,123 @@ public class WidgetSettingsActivity extends Activity {
      * 预览卡片换背景。
      *
      * <p>普通材质：直接换「深/浅 × 七档透明度」的 drawable。
-     * 玻璃材质（v4.3）：拿预览框里那张壁纸快照现渲染一张玻璃图，
-     * 用的是和桌面组件同一套 {@link WidgetGlass}，所以这里看到的
-     * 模糊程度和桌面上是一致的。
+     * 玻璃材质（v4.3.1）：在那层半透明底色上再叠一张高光/描边 drawable，
+     * 和桌面上用的是同一份资源 —— 壁纸从卡片背后透出来，
+     * 预览框里那张壁纸快照正好当背景，看到的就是真实叠加效果。
      */
     private void applyPreviewCardBackground() {
         if (previewCard == null) return;
-        if (WidgetPrefs.glass(this) && previewCardW > 0 && previewCardH > 0) {
-            try {
-                // 整张图都是模糊的，没必要按屏幕像素渲染：720 宽已看不出差别
-                int w = Math.max(4, Math.min(720, previewCardW));
-                float k = w / (float) previewCardW;
-                int h = Math.max(4, Math.round(previewCardH * k));
-                android.graphics.Bitmap bmp = WidgetGlass.render(this, previewBackdrop,
-                        w, h, Math.max(2f, previewCorner * k));
-                previewCard.setBackground(
-                        new android.graphics.drawable.BitmapDrawable(getResources(), bmp));
-                return;
-            } catch (Throwable ignored) { }
+        if (!WidgetPrefs.glass(this)) {
+            previewCard.setBackgroundResource(PickupWidgetProvider.backgroundRes(this));
+            return;
         }
-        previewCard.setBackgroundResource(PickupWidgetProvider.backgroundRes(this));
+        // 玻璃：底色（用户选的颜色 + 当前透明度）+ 高光层，与组件同一套
+        int alpha = Math.round(Math.max(0, Math.min(100, WidgetPrefs.alphaPct(this))) / 100f * 255f);
+        android.graphics.drawable.GradientDrawable fill =
+                new android.graphics.drawable.GradientDrawable();
+        fill.setCornerRadius(dp(20));
+        fill.setColor((alpha << 24) | (PickupWidgetProvider.glassTintColor(this) & 0xFFFFFF));
+        android.graphics.drawable.Drawable sheen =
+                getResources().getDrawable(PickupWidgetProvider.glassSheenRes(this));
+        previewCard.setBackground(new android.graphics.drawable.LayerDrawable(
+                new android.graphics.drawable.Drawable[]{fill, sheen}));
+    }
+
+    // ==================== 材质颜色（v4.3.4） ====================
+
+    /**
+     * 可选材质色：前六个偏深、后六个偏浅。
+     *
+     * <p>不做连续取色器：材质色叠在壁纸上，饱和度高的颜色会非常脏，
+     * 真正好看的就是「近黑带一点色」和「冷白带一点色」这十几种，
+     * 给出色板比让用户拖一个 HSV 环更不容易选出难看的颜色。
+     */
+    private static final int[] GLASS_TINTS = {
+            0xFF0B1017, 0xFF141A22, 0xFF0E1B33, 0xFF1A1030, 0xFF0C1C18, 0xFF201410,
+            0xFFF6FAFF, 0xFFEFF4FB, 0xFFF2F7F4, 0xFFFFF7EC, 0xFFFBEEF3, 0xFF1B1B1B
+    };
+
+    private LinearLayout buildGlassTintPanel() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setVisibility(View.GONE);
+        panel.setPadding(0, 0, 0, dp(4));
+
+        tintFollowChip = UiKit.text(this, "跟随主题", 12.5f, fg(0xFF));
+        tintFollowChip.setGravity(Gravity.CENTER);
+        tintFollowChip.setPadding(dp(14), dp(8), dp(14), dp(8));
+        tintFollowChip.setOnClickListener(v -> pickGlassTint(0));
+        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chipLp.setMargins(dp(2), 0, 0, dp(8));
+        panel.addView(tintFollowChip, chipLp);
+
+        tintCells.clear();
+        for (int r = 0; r < 2; r++) {
+            LinearLayout line = new LinearLayout(this);
+            line.setOrientation(LinearLayout.HORIZONTAL);
+            for (int c = 0; c < 6; c++) {
+                final int color = GLASS_TINTS[r * 6 + c];
+                View cell = new View(this);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(32), 1f);
+                lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+                cell.setTag(color);
+                tintCells.add(cell);
+                cell.setOnClickListener(v -> pickGlassTint(color));
+                line.addView(cell, lp);
+            }
+            panel.addView(line);
+        }
+        refreshGlassTintUI();
+        return panel;
+    }
+
+    private void toggleGlassTintPanel() {
+        if (tintPanel == null) return;
+        tintPanel.setVisibility(tintPanel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+    }
+
+    private void pickGlassTint(int color) {
+        WidgetPrefs.setGlassTint(this, color);
+        refreshGlassTintUI();
+        applyPreviewCardBackground();
+        applyToWidget();
+    }
+
+    /** 色点、文案、色盘选中态一次刷完（只动这一小块，不重建整页） */
+    private void refreshGlassTintUI() {
+        int saved = WidgetPrefs.glassTint(this);
+        int shown = PickupWidgetProvider.glassTintColor(this);
+        if (tintValue != null) {
+            tintValue.setText(saved == 0 ? "跟随主题" : String.format("#%06X", saved & 0xFFFFFF));
+        }
+        if (tintDot != null) {
+            android.graphics.drawable.GradientDrawable d =
+                    new android.graphics.drawable.GradientDrawable();
+            d.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            d.setColor(shown | 0xFF000000);
+            d.setStroke(Math.max(1, dp(1)), 0x33888888);
+            tintDot.setBackground(d);
+        }
+        if (tintFollowChip != null) {
+            android.graphics.drawable.GradientDrawable chip =
+                    new android.graphics.drawable.GradientDrawable();
+            chip.setCornerRadius(dp(10));
+            chip.setColor(P.chipBg);
+            chip.setStroke(dp(saved == 0 ? 2 : 1), saved == 0 ? P.accentInk : 0x22888888);
+            tintFollowChip.setBackground(chip);
+            tintFollowChip.setTextColor(saved == 0 ? P.accentInk : fg(0xFF));
+        }
+        for (View v : tintCells) {
+            int c = (int) v.getTag();
+            boolean on = saved != 0 && saved == c;
+            android.graphics.drawable.GradientDrawable d =
+                    new android.graphics.drawable.GradientDrawable();
+            d.setCornerRadius(dp(9));
+            d.setColor(c);
+            d.setStroke(dp(on ? 3 : 1), on ? P.accentInk : 0x33888888);
+            v.setBackground(d);
+        }
     }
 
     /** 色阶块本身的底色：就是该档不透明度叠在主题底色上的样子 */
@@ -783,9 +882,9 @@ public class WidgetSettingsActivity extends Activity {
         card.addView(alphaHead);
         card.addView(buildAlphaStrip());
 
-        // ---- 玻璃材质（v4.3）----
-        // 不做滑杆：模糊度只有四档，每档有名字；下面再叠一条说明，
-        // 讲清楚「模糊的原料是哪来的」，否则用户会以为能实时模糊桌面。
+        // ---- 玻璃材质（v4.3.2）----
+        // 玻璃不再是「贴一张模糊壁纸」，而是真透明 + 高光描边，所以没有模糊度；
+        // 能调的是「质感强度」（掠射光/内阴影/描边整体轻重）和上面的透明度。
         card.addView(UiKit.divider(this, P));
         glassSwitch = new UiKit.Switch(this, P, WidgetPrefs.glass(this));
         glassSwitch.setOnToggle(on -> {
@@ -795,35 +894,60 @@ public class WidgetSettingsActivity extends Activity {
             applyPreviewCardBackground();
         });
         card.addView(UiKit.row(this, P, R.drawable.ic_blur, "玻璃材质",
-                "糊掉背后壁纸 + 高光折射", glassSwitch));
+                "实时透出壁纸 + 边缘高光", glassSwitch));
 
         glassBox = new LinearLayout(this);
         glassBox.setOrientation(LinearLayout.VERTICAL);
         glassBox.setVisibility(WidgetPrefs.glass(this) ? View.VISIBLE : View.GONE);
 
-        LinearLayout blurHead = (LinearLayout) sectionHead("模糊度",
-                WidgetPrefs.GLASS_BLUR_NAMES[WidgetPrefs.glassBlurIndex(this)]);
-        if (blurHead.getChildCount() > 1
-                && blurHead.getChildAt(1) instanceof TextView) {
-            blurHeadValue = (TextView) blurHead.getChildAt(1);
-        }
-        glassBox.addView(blurHead);
+        // 材质颜色（v4.3.4）：点这一行就地展开色盘，选完立即生效
+        LinearLayout tintRow = new LinearLayout(this);
+        tintRow.setOrientation(LinearLayout.HORIZONTAL);
+        tintRow.setGravity(Gravity.CENTER_VERTICAL);
+        tintRow.setPadding(dp(2), dp(10), dp(2), dp(10));
+        tintRow.setOnClickListener(v -> toggleGlassTintPanel());
+        TextView tintTitle = UiKit.text(this, "材质颜色", 14f, fg(0xFF));
+        tintTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tintRow.addView(tintTitle, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tintDot = new View(this);
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(16), dp(16));
+        dotLp.setMargins(0, 0, dp(8), 0);
+        tintRow.addView(tintDot, dotLp);
+        tintValue = UiKit.text(this, "", 12.5f, P.muteInk);
+        tintRow.addView(tintValue);
+        glassBox.addView(tintRow);
 
-        blurSeg = new LinearLayout(this);
-        blurSeg.setOrientation(LinearLayout.HORIZONTAL);
+        tintPanel = buildGlassTintPanel();
+        glassBox.addView(tintPanel);
+
+        // 质感强度：淡 / 中 / 浓，换的是整张高光 drawable
+        LinearLayout strengthHead = (LinearLayout) sectionHead("质感强度",
+                WidgetPrefs.GLASS_STRENGTH_NAMES[WidgetPrefs.glassStrength(this)]);
+        if (strengthHead.getChildCount() > 1
+                && strengthHead.getChildAt(1) instanceof TextView) {
+            strengthHeadValue = (TextView) strengthHead.getChildAt(1);
+        }
+        glassBox.addView(strengthHead);
+
+        glassSeg = new LinearLayout(this);
+        glassSeg.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         glp.setMargins(0, 0, 0, dp(4));
-        glassBox.addView(blurSeg, glp);
+        glassBox.addView(glassSeg, glp);
 
         TextView glassNote = UiKit.text(this,
-                "玻璃的原料是「重新校准」抓下的那块桌面壁纸，换了壁纸要再校准一次；"
-                        + "玻璃的浓淡跟着上面的「透明度」走。",
+                "壁纸由桌面实时透出：滑页、换壁纸、动态壁纸都会跟着变，"
+                        + "不会再出现「贴了一张截图」的错位。\n"
+                        + "「淡 / 中 / 浓」调的是掠射光、底边阴影和描边；"
+                        + "整块的通透程度仍由上面的「透明度」决定。\n"
+                        + "系统没给小组件「模糊背后」的接口，所以这里不做磨砂。",
                 11.5f, P.muteInk);
         glassNote.setLineSpacing(dp(2), 1f);
         LinearLayout.LayoutParams gnlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        gnlp.setMargins(dp(2), dp(2), dp(2), dp(2));
+        gnlp.setMargins(dp(2), dp(6), dp(2), dp(2));
         glassBox.addView(glassNote, gnlp);
 
         card.addView(glassBox);
@@ -1233,11 +1357,6 @@ public class WidgetSettingsActivity extends Activity {
         // 圆角跟真实卡片一致（drawable 里是 20dp）
         final float corner = Math.max(4f, dp(20) * k);
         android.widget.FrameLayout card = new android.widget.FrameLayout(this);
-        // 玻璃材质要拿预览框里那张壁纸当模糊源，尺寸/圆角也按预览卡片算
-        previewBackdrop = bg;
-        previewCardW = cardW;
-        previewCardH = cardH;
-        previewCorner = corner;
         previewCard = card;   // 主题/透明度/玻璃变了就地换背景，不用重建整页
         applyPreviewCardBackground();
         card.setClipToOutline(true);
@@ -1579,16 +1698,16 @@ public class WidgetSettingsActivity extends Activity {
             addSeg(bgSeg, "浅色", "light".equals(t), () -> pickTheme("light"));
             addSeg(bgSeg, "跟随系统", "system".equals(t), () -> pickTheme("system"));
         }
-        if (blurSeg != null) {
-            blurSeg.removeAllViews();
-            int curBlur = WidgetPrefs.glassBlurIndex(this);
-            if (blurHeadValue != null) {
-                blurHeadValue.setText(WidgetPrefs.GLASS_BLUR_NAMES[curBlur]);
+        if (glassSeg != null) {
+            glassSeg.removeAllViews();
+            int curStrength = WidgetPrefs.glassStrength(this);
+            if (strengthHeadValue != null) {
+                strengthHeadValue.setText(WidgetPrefs.GLASS_STRENGTH_NAMES[curStrength]);
             }
-            for (int i = 0; i < WidgetPrefs.GLASS_BLUR_NAMES.length; i++) {
+            for (int i = 0; i < WidgetPrefs.GLASS_STRENGTH_NAMES.length; i++) {
                 final int idx = i;
-                addSeg(blurSeg, WidgetPrefs.GLASS_BLUR_NAMES[i], curBlur == idx, () -> {
-                    WidgetPrefs.setGlassBlurIndex(this, idx);
+                addSeg(glassSeg, WidgetPrefs.GLASS_STRENGTH_NAMES[i], curStrength == idx, () -> {
+                    WidgetPrefs.setGlassStrength(this, idx);
                     rebuildSegments();
                     applyPreviewCardBackground();
                     applyToWidget();
@@ -1633,6 +1752,7 @@ public class WidgetSettingsActivity extends Activity {
         applyPreviewCardBackground();
         refreshPreview();          // 预览行按新主题重新取色
         refreshPaletteTint();      // 「配色」小字里的色点（单色时取主题文字色）
+        refreshGlassTintUI();      // 「跟随主题」的玻璃色点跟着深浅走
         // 这一拍正在分发 bgSeg 里某个按钮的点击事件，重建这一段要延后
         if (bgSeg != null) bgSeg.post(this::rebuildSegments);
     }

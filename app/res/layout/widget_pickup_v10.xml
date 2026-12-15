@@ -1,11 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  桌面小组件布局 v9（v4.3.4 玻璃材质）。
+  桌面小组件布局 v10（v4.3.6 玻璃材质）。
 
-  v9 相对 v8：玻璃拆成「底色层 + 高光层」两个 ImageView。
-  底色层是一块白色圆角矩形，颜色由 Provider 用 setColorFilter 刷
-  （材质颜色可自定义，不必为每个颜色准备 drawable）；
-  高光层仍然是掠射光 / 边缘吸收 / 描边，不含任何壁纸像素。
+  v10 相对 v9：玻璃只剩一层 ImageView，整块玻璃（底色 + 遮罩 + 边缘折射 +
+  顶部高光）由 Provider 渲染成一张纯色位图 via setImageViewBitmap。
+  没有任何壁纸像素——壁纸由桌面从组件背后实时透出。
   换 layout 资源 id 照例是为了让桌面重建已存在的视图树。
 
   为什么换文件名：Android 桌面【不会重建】已存在小组件的视图树，
@@ -29,21 +28,10 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg">
-    <!-- 玻璃层（v4.3.4）：拆成两层，都不含壁纸像素。
-         1) widget_glass：白色圆角矩形当「形状」，颜色/透明度由 Provider 用
-            setColorFilter 刷上去 —— 用户选任何底色都不用预生成资源；
-         2) widget_glass_sheen：掠射光 / 边缘吸收 / 描边。
-         关闭玻璃材质时两层都 GONE，不占任何绘制。 -->
+    <!-- 玻璃层：整块玻璃渲染成一张位图贴在这里（不含壁纸像素）。
+         关闭玻璃材质时 GONE，行为和没加玻璃时完全一致。 -->
     <ImageView
         android:id="@+id/widget_glass"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:scaleType="fitXY"
-        android:src="@drawable/widget_glass_fill"
-        android:visibility="gone" />
-
-    <ImageView
-        android:id="@+id/widget_glass_sheen"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:scaleType="fitXY"

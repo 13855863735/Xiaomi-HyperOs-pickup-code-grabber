@@ -56,14 +56,14 @@ public class WidgetSettingsActivity extends Activity {
     /** 预览里那张卡片：主题/透明度一变就换背景 drawable */
     private android.widget.FrameLayout previewCard;
 
-    // ==================== 玻璃材质（v4.3） ====================
+    // ==================== 材质（v4.3.7） ====================
 
-    private UiKit.Switch glassSwitch;
-    /** 玻璃的说明块（关掉玻璃材质时一起收起） */
+    /** 材质三段：默认 / 玻璃 / 高斯模糊 */
+    private LinearLayout materialSeg;
+    /** 材质的参数块（默认材质时一起收起） */
     private LinearLayout glassBox;
-    /** 质感强度三档 */
-    private LinearLayout glassSeg;
-    private TextView strengthHeadValue;
+    private View blurControl;
+    private View edgeControl;
     /** 材质颜色：色点、当前值文案、展开的色盘 */
     private View tintDot;
     private TextView tintValue;
@@ -470,16 +470,59 @@ public class WidgetSettingsActivity extends Activity {
             previewCard.setBackgroundResource(PickupWidgetProvider.backgroundRes(this));
             return;
         }
-        // 玻璃：底色（用户选的颜色 + 当前透明度）+ 高光层，与组件同一套
-        int alpha = Math.round(Math.max(0, Math.min(100, WidgetPrefs.alphaPct(this))) / 100f * 255f);
-        android.graphics.drawable.GradientDrawable fill =
-                new android.graphics.drawable.GradientDrawable();
-        fill.setCornerRadius(dp(20));
-        fill.setColor((alpha << 24) | (PickupWidgetProvider.glassTintColor(this) & 0xFFFFFF));
-        android.graphics.drawable.Drawable sheen =
-                getResources().getDrawable(PickupWidgetProvider.glassSheenRes(this));
-        previewCard.setBackground(new android.graphics.drawable.LayerDrawable(
-                new android.graphics.drawable.Drawable[]{fill, sheen}));
+        // 玻璃：和桌面用同一个渲染器，预览里的浓淡/折射与组件完全一致
+        int w = Math.max(24, Math.round(previewCard.getWidth() / 3f));
+        int h = Math.max(12, Math.round(previewCard.getHeight() / 3f));
+        float corner = Math.min(h / 2f, dp(20) / 3f);
+        android.graphics.Bitmap bmp = WidgetMaterial.render(this, w, h, corner,
+                WidgetMaterial.backdrop(this));
+        previewCard.setBackground(new android.graphics.drawable.BitmapDrawable(getResources(), bmp));
+    }
+
+    /** 玻璃的一个 0~100% 滑杆：标题右边实时显示百分比，拖动过程中预览与桌面同步 */
+    private interface PctSink {
+        void on(int pct);
+    }
+
+    private View addGlassSlider(LinearLayout parent, String title, int value, PctSink sink) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        parent.addView(box);
+        LinearLayout head = (LinearLayout) sectionHead(title, value + "%");
+        final TextView valueText = head.getChildCount() > 1
+                && head.getChildAt(1) instanceof TextView
+                ? (TextView) head.getChildAt(1) : null;
+        box.addView(head);
+
+        final android.widget.SeekBar bar = new android.widget.SeekBar(this);
+        bar.setMax(100);
+        bar.setProgress(Math.max(0, Math.min(100, value)));
+        bar.setPadding(dp(2), 0, dp(2), dp(2));
+        try {
+            android.content.res.ColorStateList cs =
+                    android.content.res.ColorStateList.valueOf(P.accentInk);
+            bar.setProgressTintList(cs);
+            bar.setThumbTintList(cs);
+        } catch (Throwable ignored) { }
+        bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(android.widget.SeekBar s, int pct, boolean fromUser) {
+                if (!fromUser) return;
+                if (valueText != null) valueText.setText(pct + "%");
+                sink.on(pct);
+            }
+
+            @Override
+            public void onStartTrackingTouch(android.widget.SeekBar s) { }
+
+            @Override
+            public void onStopTrackingTouch(android.widget.SeekBar s) { }
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, 0, 0, dp(6));
+        box.addView(bar, lp);
+        return box;
     }
 
     // ==================== 材质颜色（v4.3.4） ====================
@@ -541,6 +584,25 @@ public class WidgetSettingsActivity extends Activity {
         refreshGlassTintUI();
         applyPreviewCardBackground();
         applyToWidget();
+    }
+
+    /** 切换材质：仅静态模糊需要背景采样。 */
+    private void pickMaterial(int mode) {
+        WidgetPrefs.setMaterial(this, mode);
+        rebuildSegments();
+        if (glassBox != null) {
+            glassBox.setVisibility(mode == WidgetPrefs.MATERIAL_DEFAULT
+                    ? View.GONE : View.VISIBLE);
+        }
+        applyPreviewCardBackground();
+        applyToWidget();
+        if (blurControl != null) blurControl.setVisibility(
+                mode == WidgetPrefs.MATERIAL_BLUR ? View.VISIBLE : View.GONE);
+        if (edgeControl != null) edgeControl.setVisibility(
+                mode == WidgetPrefs.MATERIAL_GLASS ? View.VISIBLE : View.GONE);
+        if (mode == WidgetPrefs.MATERIAL_BLUR && !WidgetBackdrop.exists(this)) {
+            previewDock.postDelayed(this::captureBackdrop, 250);
+        }
     }
 
     /** 色点、文案、色盘选中态一次刷完（只动这一小块，不重建整页） */
@@ -882,19 +944,16 @@ public class WidgetSettingsActivity extends Activity {
         card.addView(alphaHead);
         card.addView(buildAlphaStrip());
 
-        // ---- 玻璃材质（v4.3.2）----
-        // 玻璃不再是「贴一张模糊壁纸」，而是真透明 + 高光描边，所以没有模糊度；
-        // 能调的是「质感强度」（掠射光/内阴影/描边整体轻重）和上面的透明度。
+        // ---- 材质（v4.3.7）：默认 / 玻璃 / 高斯模糊 ----
+        // 玻璃透出真实桌面；只有静态模糊模式使用校准快照。
         card.addView(UiKit.divider(this, P));
-        glassSwitch = new UiKit.Switch(this, P, WidgetPrefs.glass(this));
-        glassSwitch.setOnToggle(on -> {
-            WidgetPrefs.setGlass(this, on);
-            if (glassBox != null) glassBox.setVisibility(on ? View.VISIBLE : View.GONE);
-            applyToWidget();
-            applyPreviewCardBackground();
-        });
-        card.addView(UiKit.row(this, P, R.drawable.ic_blur, "玻璃材质",
-                "实时透出壁纸 + 边缘高光", glassSwitch));
+        card.addView(sectionHead("材质", "默认 / 玻璃 / 高斯模糊"));
+        materialSeg = new LinearLayout(this);
+        materialSeg.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.setMargins(0, 0, 0, dp(4));
+        card.addView(materialSeg, mlp);
 
         glassBox = new LinearLayout(this);
         glassBox.setOrientation(LinearLayout.VERTICAL);
@@ -921,28 +980,38 @@ public class WidgetSettingsActivity extends Activity {
         tintPanel = buildGlassTintPanel();
         glassBox.addView(tintPanel);
 
-        // 质感强度：淡 / 中 / 浓，换的是整张高光 drawable
-        LinearLayout strengthHead = (LinearLayout) sectionHead("质感强度",
-                WidgetPrefs.GLASS_STRENGTH_NAMES[WidgetPrefs.glassStrength(this)]);
-        if (strengthHead.getChildCount() > 1
-                && strengthHead.getChildAt(1) instanceof TextView) {
-            strengthHeadValue = (TextView) strengthHead.getChildAt(1);
-        }
-        glassBox.addView(strengthHead);
+        // 三个连续参数（v4.3.6）：都能调到 0~100%，桌面与预览同步
+        addGlassSlider(glassBox, "卡片不透明度", WidgetPrefs.glassOpacity(this), pct -> {
+            WidgetPrefs.setGlassOpacity(this, pct);
+            applyPreviewCardBackground();
+            applyToWidget();
+        });
+        addGlassSlider(glassBox, "背景遮罩浓度", WidgetPrefs.glassMask(this), pct -> {
+            WidgetPrefs.setGlassMask(this, pct);
+            applyPreviewCardBackground();
+            applyToWidget();
+        });
+        blurControl = addGlassSlider(glassBox, "模糊强度", WidgetPrefs.glassBlur(this), pct -> {
+            WidgetPrefs.setGlassBlur(this, pct);
+            applyPreviewCardBackground();
+            applyToWidget();
+        });
+        blurControl.setVisibility(WidgetPrefs.material(this) == WidgetPrefs.MATERIAL_BLUR
+                ? View.VISIBLE : View.GONE);
+        edgeControl = addGlassSlider(glassBox, "边缘高光强度", WidgetPrefs.glassRefract(this), pct -> {
+            WidgetPrefs.setGlassRefract(this, pct);
+            applyPreviewCardBackground();
+            applyToWidget();
+        });
 
-        glassSeg = new LinearLayout(this);
-        glassSeg.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        glp.setMargins(0, 0, 0, dp(4));
-        glassBox.addView(glassSeg, glp);
-
+        edgeControl.setVisibility(WidgetPrefs.material(this) == WidgetPrefs.MATERIAL_GLASS
+                ? View.VISIBLE : View.GONE);
         TextView glassNote = UiKit.text(this,
-                "壁纸由桌面实时透出：滑页、换壁纸、动态壁纸都会跟着变，"
-                        + "不会再出现「贴了一张截图」的错位。\n"
-                        + "「淡 / 中 / 浓」调的是掠射光、底边阴影和描边；"
-                        + "整块的通透程度仍由上面的「透明度」决定。\n"
-                        + "系统没给小组件「模糊背后」的接口，所以这里不做磨砂。",
+                "玻璃：透明底色与边缘高光，不嵌入桌面截图，滑动时直接透出真实桌面。"
+                        + "系统未向普通小组件开放实时光学折射接口，高光不等于折射。\n"
+                        + "高斯模糊（静态）：仅模糊重新校准时的壁纸快照，"
+                        + "不会跟随桌面滑动或动态壁纸；换壁纸后需要重新校准。\n"
+                        + "卡片不透明度 100% 会遮住背景；想透出桌面请降低不透明度。", 
                 11.5f, P.muteInk);
         glassNote.setLineSpacing(dp(2), 1f);
         LinearLayout.LayoutParams gnlp = new LinearLayout.LayoutParams(
@@ -1698,20 +1767,13 @@ public class WidgetSettingsActivity extends Activity {
             addSeg(bgSeg, "浅色", "light".equals(t), () -> pickTheme("light"));
             addSeg(bgSeg, "跟随系统", "system".equals(t), () -> pickTheme("system"));
         }
-        if (glassSeg != null) {
-            glassSeg.removeAllViews();
-            int curStrength = WidgetPrefs.glassStrength(this);
-            if (strengthHeadValue != null) {
-                strengthHeadValue.setText(WidgetPrefs.GLASS_STRENGTH_NAMES[curStrength]);
-            }
-            for (int i = 0; i < WidgetPrefs.GLASS_STRENGTH_NAMES.length; i++) {
-                final int idx = i;
-                addSeg(glassSeg, WidgetPrefs.GLASS_STRENGTH_NAMES[i], curStrength == idx, () -> {
-                    WidgetPrefs.setGlassStrength(this, idx);
-                    rebuildSegments();
-                    applyPreviewCardBackground();
-                    applyToWidget();
-                });
+        if (materialSeg != null) {
+            materialSeg.removeAllViews();
+            int curMode = WidgetPrefs.material(this);
+            for (int i = 0; i < WidgetPrefs.MATERIAL_NAMES.length; i++) {
+                final int mode = i;
+                addSeg(materialSeg, WidgetPrefs.MATERIAL_NAMES[i], curMode == mode,
+                        () -> pickMaterial(mode));
             }
         }
         if (rowsSeg != null) {

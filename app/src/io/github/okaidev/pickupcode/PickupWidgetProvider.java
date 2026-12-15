@@ -324,7 +324,7 @@ public class PickupWidgetProvider extends AppWidgetProvider {
         // v4.3.4：换成 v9。玻璃拆成「底色层 + 高光层」两个 ImageView，
         // 底色由 setColorFilter 刷成用户选的颜色；换 layout 资源 id 照例
         // 是为了让桌面重建已存在的视图树。
-        return isLightTheme(ctx) ? R.layout.widget_pickup_v9_light : R.layout.widget_pickup_v9;
+        return isLightTheme(ctx) ? R.layout.widget_pickup_v10_light : R.layout.widget_pickup_v10;
     }
 
     /** 背景：深/浅 × 七档透明度 */
@@ -367,47 +367,33 @@ public class PickupWidgetProvider extends AppWidgetProvider {
     }
 
     /**
-     * 玻璃材质（v4.3.4）：底色一层 + 高光一层，都叠在实时透出的壁纸上。
+     * 玻璃材质（v4.3.6）：一张纯色玻璃图（底色 + 遮罩 + 边缘折射 + 顶部高光），
+     * 壁纸由桌面从组件背后实时透出。
      *
-     * <p>底色层是一块白色圆角矩形 {@code widget_glass_fill}，颜色由
-     * {@code setColorFilter} 刷上去 —— 白色 + SRC_ATOP 只换颜色、保留圆角形状，
-     * 所以「材质颜色」可以任意自定义，不必为每个颜色预生成 drawable。
-     * 透明度仍取七档：把 alpha 直接并进这个颜色里。
-     *
-     * <p>开启玻璃时把根节点底色让开（设为透明），否则两层半透明底会叠成一片灰。
+     * <p>全部参数（材质颜色、卡片不透明度、遮罩浓度、折射强度）都并进这张图的
+     * 渲染里，走项目里一直在用的 {@code setImageViewBitmap} ——
+     * 不用在桌面进程里反射调用方法，也不会出现「改了设置桌面毫无反应」。
      */
-    private static void applyGlass(Context ctx, RemoteViews rv) {
+    private static void applyGlass(Context ctx, RemoteViews rv, int widgetId) {
         if (!WidgetPrefs.glass(ctx)) {
             rv.setViewVisibility(R.id.widget_glass, View.GONE);
-            rv.setViewVisibility(R.id.widget_glass_sheen, View.GONE);
             return;
         }
-        int alpha = Math.round(Math.max(0, Math.min(100, WidgetPrefs.alphaPct(ctx))) / 100f * 255f);
-        int tint = (alpha << 24) | (glassTintColor(ctx) & 0xFFFFFF);
-        rv.setViewVisibility(R.id.widget_glass, View.VISIBLE);
-        rv.setInt(R.id.widget_glass, "setColorFilter", tint);
-        rv.setViewVisibility(R.id.widget_glass_sheen, View.VISIBLE);
-        rv.setInt(R.id.widget_glass_sheen, "setBackgroundResource", glassSheenRes(ctx));
-        rv.setInt(R.id.widget_root_v2, "setBackgroundColor", android.graphics.Color.TRANSPARENT);
-    }
-
-    /**
-     * 当前「质感强度」对应的玻璃高光 drawable（深/浅 × 淡/中/浓）。
-     *
-     * <p>强度不做运行时 alpha：{@code RemoteViews.setFloat} 要 API 31，
-     * 而这里只是一张纯渐变，直接按档位换资源最省事、也不挑系统版本。
-     * 设置页的预览也走这一个入口，保证预览和桌面是同一张图。
-     */
-    static int glassSheenRes(Context ctx) {
-        boolean light = isLightTheme(ctx);
-        switch (WidgetPrefs.glassStrength(ctx)) {
-            case 0: return light ? R.drawable.widget_glass_sheen_light_soft
-                    : R.drawable.widget_glass_sheen_dark_soft;
-            case 2: return light ? R.drawable.widget_glass_sheen_light_strong
-                    : R.drawable.widget_glass_sheen_dark_strong;
-            default: return light ? R.drawable.widget_glass_sheen_light
-                    : R.drawable.widget_glass_sheen_dark;
+        android.graphics.Bitmap glass = null;
+        try {
+            glass = WidgetMaterial.renderForWidget(ctx, widgetId, WidgetMaterial.backdrop(ctx));
+        } catch (Throwable t) {
+            Log.w(TAG, "material render failed: " + t);
         }
+        if (glass == null) {
+            // 渲染失败就退回普通材质，至少不会出现「一块透明板」
+            rv.setViewVisibility(R.id.widget_glass, View.GONE);
+            return;
+        }
+        rv.setViewVisibility(R.id.widget_glass, View.VISIBLE);
+        rv.setImageViewBitmap(R.id.widget_glass, glass);
+        // 底色由玻璃层提供，根节点的半透明底要让开，否则两层叠成一片灰
+        rv.setInt(R.id.widget_root_v2, "setBackgroundColor", android.graphics.Color.TRANSPARENT);
     }
 
     // ==================== 彩色主题（v4.2） ====================
@@ -514,7 +500,7 @@ public class PickupWidgetProvider extends AppWidgetProvider {
         RemoteViews rv = new RemoteViews(context.getPackageName(), layoutId(context));
         // 背景按「主题 × 透明度」切换（开玻璃时换冷色玻璃底色）；layout 里的默认背景只是兜底
         rv.setInt(R.id.widget_root_v2, "setBackgroundResource", backgroundRes(context));
-        applyGlass(context, rv);
+        applyGlass(context, rv, widgetId);
         rv.setTextColor(R.id.widget_title, rowColor(context, 0, 0xFF));
         rv.setTextColor(R.id.widget_count, rowColor(context, 0, 0xB3));
         rv.setTextViewText(R.id.widget_title, "取件记录已关闭");
@@ -585,7 +571,7 @@ public class PickupWidgetProvider extends AppWidgetProvider {
         // 背景按「主题 × 七档透明度」切换（开玻璃时换冷色玻璃底色）
         rv.setInt(R.id.widget_root_v2, "setBackgroundResource", backgroundRes(context));
         // v4.3.1：开了玻璃材质时，在实时透出的壁纸上叠高光/描边
-        applyGlass(context, rv);
+        applyGlass(context, rv, widgetId);
         // 标题和件数跟着配色走：彩色主题下用色板第一色，和下面几行是一套
         rv.setTextColor(R.id.widget_title, rowColor(context, 0, 0xFF));
         rv.setTextColor(R.id.widget_count, rowColor(context, 0, 0xB3));

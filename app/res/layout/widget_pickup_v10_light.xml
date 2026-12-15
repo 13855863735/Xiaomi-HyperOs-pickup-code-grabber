@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  桌面小组件布局（浅色主题）v9L（v4.3.4 玻璃材质）：结构与 v9 完全一致，只换文字色与阴影。
+  桌面小组件布局（浅色主题）v10L（v4.3.6 玻璃材质）：结构与 v10 一致，只换文字色与阴影。
   换文件名/新资源 id 是必须的——桌面只按 layout id 判断要不要重建视图树。
 
-  v9 相对 v8：玻璃拆成「底色层 + 高光层」两个 ImageView，底色由
-  Provider 用 setColorFilter 刷成用户选的颜色；两层都不含壁纸像素，
-  壁纸由桌面从背后实时透出。关闭玻璃材质时两层都是 GONE。
+  v10 相对 v9：玻璃只剩一层 ImageView，整块玻璃（底色 + 遮罩 + 边缘折射 +
+  顶部高光）由 Provider 渲染成一张纯色位图，不含任何壁纸像素；
+  壁纸由桌面从背后实时透出。关闭玻璃材质时该层 GONE。
 
   原说明：v4（v4.0.2 第八轮）。
 
@@ -30,21 +30,9 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg_light_solid">
-    <!-- 玻璃层（v4.3.4）：拆成两层，都不含壁纸像素。
-         1) widget_glass：白色圆角矩形当「形状」，颜色/透明度由 Provider 用
-            setColorFilter 刷上去；
-         2) widget_glass_sheen：掠射光 / 边缘吸收 / 描边。
-         关闭玻璃材质时两层都 GONE。 -->
+    <!-- 玻璃层：整块玻璃渲染成一张位图贴在这里（不含壁纸像素），关闭时 GONE。 -->
     <ImageView
         android:id="@+id/widget_glass"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:scaleType="fitXY"
-        android:src="@drawable/widget_glass_fill"
-        android:visibility="gone" />
-
-    <ImageView
-        android:id="@+id/widget_glass_sheen"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:scaleType="fitXY"

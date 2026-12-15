@@ -298,39 +298,87 @@ public final class WidgetPrefs {
     // ==================== 玻璃材质（v4.3） ====================
 
     private static final String KEY_GLASS = "glass_on";
-    private static final String KEY_GLASS_STRENGTH = "glass_strength";
+    private static final String KEY_MATERIAL = "material_mode";
 
-    /** 质感强度三档的名字（对应 {@link #glassStrength}） */
-    public static final String[] GLASS_STRENGTH_NAMES = {"淡", "中", "浓"};
+    /** 材质：默认（半透明底色，无背景采样） */
+    public static final int MATERIAL_DEFAULT = 0;
+    /** 材质：玻璃（透明底色 + 边缘高光，无实时折射） */
+    public static final int MATERIAL_GLASS = 1;
+    /** 材质：高斯模糊（采样壁纸 + 纯模糊，无折射） */
+    public static final int MATERIAL_BLUR = 2;
+
+    public static final String[] MATERIAL_NAMES = {"默认", "玻璃", "模糊(静态)"};
 
     /**
-     * 玻璃材质开关（默认关：老用户的观感不会因为升级突然变化）。
+     * 材质模式（v4.3.7）。
      *
-     * <p>v4.3.1 起玻璃不再贴任何壁纸快照，只叠高光/描边，
-     * 壁纸由桌面实时透出；所以原来的「模糊度」四档连同配置一起去掉了。
+     * <p>玻璃使用透明叠层，只有静态高斯模糊使用校准背景快照。
+     *
+     * <p>老版本的 {@code glass_on} 开关迁移成「玻璃」。
      */
+    public static int material(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        if (p.contains(KEY_MATERIAL)) {
+            int v = p.getInt(KEY_MATERIAL, MATERIAL_DEFAULT);
+            return v < 0 || v > 2 ? MATERIAL_DEFAULT : v;
+        }
+        return p.getBoolean(KEY_GLASS, false) ? MATERIAL_GLASS : MATERIAL_DEFAULT;
+    }
+
+    public static void setMaterial(Context ctx, int mode) {
+        prefs(ctx).edit().putInt(KEY_MATERIAL, Math.max(0, Math.min(2, mode)))
+                .remove(KEY_GLASS).remove("glass_blur").apply();
+    }
+
+    /** 是否启用了非默认材质 */
     public static boolean glass(Context ctx) {
-        return prefs(ctx).getBoolean(KEY_GLASS, false);
+        return material(ctx) != MATERIAL_DEFAULT;
     }
 
-    public static void setGlass(Context ctx, boolean on) {
-        prefs(ctx).edit().putBoolean(KEY_GLASS, on)
-                .remove("glass_blur").apply();
+    /** 模糊强度 0~100：只在「高斯模糊」下生效；默认 55 */
+    public static int glassBlur(Context ctx) {
+        return clampPct(prefs(ctx).getInt("glass_blur_pct", 55));
     }
 
-    /** 质感强度 0=淡、1=中（默认）、2=浓：掠射光/内阴影/描边的整体轻重 */
-    public static int glassStrength(Context ctx) {
-        int v = prefs(ctx).getInt(KEY_GLASS_STRENGTH, 1);
-        if (v < 0) return 0;
-        return Math.min(v, GLASS_STRENGTH_NAMES.length - 1);
-    }
-
-    public static void setGlassStrength(Context ctx, int idx) {
-        prefs(ctx).edit().putInt(KEY_GLASS_STRENGTH,
-                Math.max(0, Math.min(GLASS_STRENGTH_NAMES.length - 1, idx))).apply();
+    public static void setGlassBlur(Context ctx, int pct) {
+        prefs(ctx).edit().putInt("glass_blur_pct", clampPct(pct)).apply();
     }
 
     private static final String KEY_GLASS_TINT = "glass_tint";
+    private static final String KEY_GLASS_OPACITY = "glass_opacity";
+    private static final String KEY_GLASS_MASK = "glass_mask";
+    private static final String KEY_GLASS_REFRACT = "glass_refract";
+
+    /** 玻璃模式下卡片底色的不透明度（0~100）；默认 70 */
+    public static int glassOpacity(Context ctx) {
+        return clampPct(prefs(ctx).getInt(KEY_GLASS_OPACITY, 70));
+    }
+
+    public static void setGlassOpacity(Context ctx, int pct) {
+        prefs(ctx).edit().putInt(KEY_GLASS_OPACITY, clampPct(pct)).apply();
+    }
+
+    /** 背景遮罩浓度（0~100）：卡片内部四周压暗/整体罩层的强度；默认 35 */
+    public static int glassMask(Context ctx) {
+        return clampPct(prefs(ctx).getInt(KEY_GLASS_MASK, 35));
+    }
+
+    public static void setGlassMask(Context ctx, int pct) {
+        prefs(ctx).edit().putInt(KEY_GLASS_MASK, clampPct(pct)).apply();
+    }
+
+    /** 边缘折射强度（0~100）：折射带的宽度与亮度；默认 50 */
+    public static int glassRefract(Context ctx) {
+        return clampPct(prefs(ctx).getInt(KEY_GLASS_REFRACT, 50));
+    }
+
+    public static void setGlassRefract(Context ctx, int pct) {
+        prefs(ctx).edit().putInt(KEY_GLASS_REFRACT, clampPct(pct)).apply();
+    }
+
+    private static int clampPct(int v) {
+        return Math.max(0, Math.min(100, v));
+    }
 
     /** 自定义材质色；0 = 跟随主题（深色近黑带蓝、浅色偏冷白） */
     public static int glassTint(Context ctx) {

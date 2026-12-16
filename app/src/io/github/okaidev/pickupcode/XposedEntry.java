@@ -40,6 +40,13 @@ public class XposedEntry implements IXposedHookLoadPackage {
             } else if (pkg.equals(Honor.PKG_MMS)) {
                 // v4.1.0：荣耀的「信息」是独立包名，AOSP 的 com.android.mms 在这代机器上不存在
                 hookHonorMms(lpparam);
+            } else if (Flyme.isMmsApp(pkg)) {
+                // 魅族 Flyme：信息 App 类名沿用 AOSP（com.android.mms.transaction.*），
+                // 与 com.android.mms 同一条链路，直接复用。
+                hookMmsApp(lpparam);
+            } else if (Flyme.isPhone(pkg)) {
+                // 魅族电话进程：收 SMS_RECEIVED 广播，与 com.android.phone 同一条链路
+                hookTelephony(lpparam);
             } else if (pkg.equals("com.android.phone")
                     || pkg.equals("android")          // 部分 ROM 将 systemserver 报告为 android
                     || pkg.equals("system")) {         // LSPosed 常见写法
@@ -57,6 +64,9 @@ public class XposedEntry implements IXposedHookLoadPackage {
                 }
             } else if (pkg.equals("com.android.providers.telephony")) {
                 hookSmsProvider(lpparam);             // S8：短信库写入兜底（网络短信也走这里）
+            } else if (pkg.equals(NotesBackend.PKG_XIAOMI)) {
+                // v4.4.0：小米笔记进程内修正「手动新增排序计数器」滞后（替代强杀进程）
+                XiaomiTodoSortHook.install(lpparam);
             } else if (isLauncher(pkg)) {
                 // v4.1.0：桌面进程里读小组件真实像素矩形，供外观页的预览对齐
                 if (lpparam.appInfo != null && lpparam.appInfo.dataDir != null) {
@@ -91,6 +101,7 @@ public class XposedEntry implements IXposedHookLoadPackage {
             "com.google.android.apps.nexuslauncher",// Pixel
             "com.coloros.launcher",                 // ColorOS
             "com.oppo.launcher",
+            Flyme.PKG_LAUNCHER,                     // 魅族 Flyme
             "com.bbk.launcher2",                    // vivo
             "com.sec.android.app.launcher"          // 三星
     };
